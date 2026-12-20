@@ -37,6 +37,16 @@ const readContextPatterns = (context: unknown, key: 'always' | 'patterns'): stri
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : null;
 };
 
+/** Reads a text field from a request's context, or null when it is absent or empty. */
+const readContextText = (context: unknown, key: 'decisionReason'): string | null => {
+  const value = context && typeof context === 'object' ? (context as Record<string, unknown>)[key] : undefined;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+};
+
+/** True when the request says a saved "always allow" rule would grant more than this call. */
+const readSuppressAlwaysAllow = (context: unknown): boolean =>
+  Boolean(context && typeof context === 'object' && (context as Record<string, unknown>).suppressAlwaysAllowRule === true);
+
 const PatternList = ({ patterns }: { patterns: string[] }) => (
   <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
     {patterns.map((pattern) => (
@@ -89,7 +99,13 @@ export default function PermissionRequestsBanner({
         const rawInput = formatToolInputForDisplay(request.input);
         const alwaysPatterns = readContextPatterns(request.context, 'always');
         const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
-        const permissionEntry = alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
+        const decisionReason = readContextText(request.context, 'decisionReason');
+        // A hook's ask (such as a safety checker's) is not settled by a saved rule,
+        // so offering "remember" would only save a rule that skips the hook.
+        const suppressAlwaysAllow = readSuppressAlwaysAllow(request.context);
+        const permissionEntry = alwaysPatterns || suppressAlwaysAllow
+          ? null
+          : buildClaudeToolPermissionEntry(request.toolName, rawInput);
         const settings = getClaudeSettings();
         const alreadyAllowed = permissionEntry ? settings.allowedTools.includes(permissionEntry) : false;
         const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
@@ -115,6 +131,11 @@ export default function PermissionRequestsBanner({
                       Tool: <code className="rounded bg-muted px-1.5 py-0.5 text-xs">{request.toolName}</code>
                     </span>
                   </div>
+                  {decisionReason && (
+                    <div className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                      Reason: {decisionReason}
+                    </div>
+                  )}
                   {alwaysPatterns && requestedPatterns.length > 0 && (
                     <div className="mt-1 text-xs text-muted-foreground">
                       <PatternList patterns={requestedPatterns} />
@@ -160,7 +181,7 @@ export default function PermissionRequestsBanner({
                 >
                   {t('chat:agentPrompts.alwaysAllow', { defaultValue: 'Always allow' })}
                 </ConfirmationAction>
-              ) : (
+              ) : suppressAlwaysAllow ? null : (
                 <ConfirmationAction
                   variant="outline"
                   onClick={() => {

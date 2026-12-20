@@ -377,6 +377,23 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   };
 }
 
+/**
+ * Picks the parts of the SDK's permission-callback options that the chat's
+ * permission card shows. Returns undefined when there is nothing to show.
+ */
+export function buildClaudePermissionContext(
+  options?: { decisionReason?: unknown; suppressAlwaysAllowRule?: unknown },
+): { decisionReason?: string; suppressAlwaysAllowRule?: true } | undefined {
+  const context: { decisionReason?: string; suppressAlwaysAllowRule?: true } = {};
+  if (typeof options?.decisionReason === 'string' && options.decisionReason.trim()) {
+    context.decisionReason = options.decisionReason.trim();
+  }
+  if (options?.suppressAlwaysAllowRule === true) {
+    context.suppressAlwaysAllowRule = true;
+  }
+  return Object.keys(context).length > 0 ? context : undefined;
+}
+
 export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   const {
     providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode,
@@ -1434,7 +1451,11 @@ async function queryClaudeSDK(
     // auto-approves them and the model acts on a generated answer. Move these
     // tools to a PreToolUse hook (runs before the mode check) if we need them
     // to work in those modes.
-    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
+    sdkOptions.canUseTool = async (
+      toolName: string,
+      input: unknown,
+      context?: { signal?: AbortSignal; decisionReason?: string; suppressAlwaysAllowRule?: boolean },
+    ) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
 
       if (!requiresInteraction) {
@@ -1458,7 +1479,11 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      // Why Claude Code asked (a rule, a mode, or a hook's own reason such as a
+      // safety checker's verdict), and whether a saved "always allow" rule
+      // would grant more than this one call. The card shows both.
+      const requestContext = buildClaudePermissionContext(context);
+      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, context: requestContext, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       emitNotification(notificationEvent({
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,
@@ -1479,6 +1504,7 @@ async function queryClaudeSDK(
           _sessionId: sessionId || capturedSessionId || null,
           _toolName: toolName,
           _input: input,
+          _context: requestContext,
           _receivedAt: new Date(),
         },
         onCancel: (reason: string) => {
