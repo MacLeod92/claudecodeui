@@ -50,6 +50,7 @@ async function executeCommand(
     homeDirectory: () => '/home/test',
     appRoot: '/app',
     models: createModelsService(sessionModels) as never,
+    sessionCommands: { list: () => [] },
     runtime: {
       uptime: () => 0,
       memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
@@ -111,4 +112,64 @@ test('cost and status commands report the same resolved model as /models', async
 
   assert.equal((cost.data as { model: string }).model, 'haiku');
   assert.equal((status.data as { model: string }).model, 'haiku');
+});
+
+/**
+ * Lists commands with no command files on disk, so only the built-ins and the
+ * injected session commands appear.
+ */
+async function listCommands(
+  sessionCommandsByProject: Record<string, { name: string; description: string; argumentHint: string }[]>,
+  projectPath?: string,
+): Promise<Record<string, any>> {
+  const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  const router = createCommandsRouter({
+    fileSystem: {
+      access: async () => { throw missing; },
+    } as unknown as typeof import('node:fs/promises'),
+    homeDirectory: () => '/home/test',
+    appRoot: '/app',
+    models: createModelsService() as never,
+    sessionCommands: { list: (path: string) => sessionCommandsByProject[path] ?? [] },
+    runtime: {
+      uptime: () => 0,
+      memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
+      version: 'v22', platform: 'linux', pid: 1,
+    },
+  });
+  const app = express().use(express.json()).use('/api/commands', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/commands/list`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath }),
+    });
+    assert.equal(response.status, 200);
+    return await response.json() as Record<string, any>;
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+test('list adds the project session commands under the sdk namespace, sorted, without built-in names', async () => {
+  const body = await listCommands({
+    '/work/muse': [
+      { name: '/checker', description: 'Safety checker', argumentHint: 'on | off' },
+      { name: '/help', description: 'Shadowed by the built-in', argumentHint: '' },
+      { name: '/audit', description: 'Audit', argumentHint: '' },
+    ],
+  }, '/work/muse');
+
+  assert.deepEqual(body.sdk, [
+    { name: '/audit', description: 'Audit', argumentHint: '', namespace: 'sdk', metadata: { type: 'sdk' } },
+    { name: '/checker', description: 'Safety checker', argumentHint: 'on | off', namespace: 'sdk', metadata: { type: 'sdk' } },
+  ]);
+  assert.equal(body.count, body.builtIn.length + 2);
+});
+
+test('list returns no session commands without a project path', async () => {
+  const body = await listCommands({ '/work/muse': [{ name: '/checker', description: '', argumentHint: '' }] });
+  assert.deepEqual(body.sdk, []);
 });

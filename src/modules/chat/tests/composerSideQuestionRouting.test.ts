@@ -402,6 +402,44 @@ test('plain Enter in the command menu still runs the matched command, not a side
   assert.deepEqual(types(), [], 'no side question is asked');
 });
 
+// A command a live Claude session reported (a mod's `/checker`) runs inside
+// the CLI. The composer lists it, but must send the typed text as a turn, as it
+// did before the command was listed, not run it through /api/commands/execute.
+test('a session command from the list is sent as a turn, not run as a CloudCLI command', async () => {
+  const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const target = String(url);
+    if (target === '/api/commands/list' && init?.method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          builtIn: [],
+          custom: [],
+          sdk: [{ name: '/checker', description: 'Safety checker', namespace: 'sdk', metadata: { type: 'sdk' } }],
+          count: 1,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (target.startsWith('/api/providers/') && target.includes('/skills')) {
+      return new Response(JSON.stringify({ success: true, data: { skills: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { view, of } = render({ isLoading: false, processingSessions: new Map() as SessionActivityMap });
+  await waitFor(() => assert.equal(view.result.current.slashCommandsCount, 1, 'the /checker command loaded'));
+  await act(async () => { view.result.current.setInput('/checker status'); });
+
+  await submit(view);
+
+  assert.equal(of('chat.send').length, 1, 'sent to Claude as a turn');
+  assert.equal(
+    fetchMock.mock.calls.some(([callUrl]) => String(callUrl) === '/api/commands/execute'),
+    false,
+    'not run through /api/commands/execute',
+  );
+});
+
 test('plain Enter while a turn is written still queues, not a side question', async () => {
   const { view, of, types } = render({ isLoading: true, processingSessions: responding });
   await act(async () => { view.result.current.setInput('hello'); });

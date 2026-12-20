@@ -10,6 +10,8 @@ type CommandsRouterDependencies = {
   homeDirectory(): string;
   appRoot: string;
   models: typeof import('../providers/index.js').providerModelsService;
+  // The slash commands live Claude sessions reported for a project.
+  sessionCommands: Pick<typeof import('../providers/index.js').claudeSlashCommandsService, 'list'>;
   runtime: {
     uptime(): number;
     memoryUsage(): NodeJS.MemoryUsage;
@@ -42,6 +44,7 @@ const fs = dependencies.fileSystem;
 const os = { homedir: dependencies.homeDirectory };
 const APP_ROOT = dependencies.appRoot;
 const providerModelsService = dependencies.models;
+const sessionCommandsService = dependencies.sessionCommands;
 const process = dependencies.runtime;
 const router = express.Router();
 
@@ -511,10 +514,25 @@ router.post("/list", async (req, res) => {
     // Sort commands alphabetically by name
     customCommands.sort((a, b) => a.name.localeCompare(b.name));
 
+    // Commands a live Claude session reported (a mod's or plugin's command
+    // has no file). A name CloudCLI already lists keeps its own entry.
+    const listedNames = new Set(allCommands.map((cmd) => cmd.name));
+    const sessionCommands = (projectPath ? sessionCommandsService.list(projectPath) : [])
+      .filter((cmd) => !listedNames.has(cmd.name))
+      .map((cmd) => ({
+        name: cmd.name,
+        description: cmd.description,
+        argumentHint: cmd.argumentHint,
+        namespace: "sdk",
+        metadata: { type: "sdk" },
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
     res.json({
       builtIn: builtInCommands,
       custom: customCommands,
-      count: allCommands.length,
+      sdk: sessionCommands,
+      count: allCommands.length + sessionCommands.length,
     });
   } catch (error) {
     console.error("Error listing commands:", error);
