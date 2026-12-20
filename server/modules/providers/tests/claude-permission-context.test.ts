@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { buildClaudePermissionContext, readCheckerVerdictReason } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { buildClaudeDenyMessage, buildClaudePermissionContext, readCheckerVerdictReason } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 
 // The card shows why Claude Code asked, so the SDK's reason is passed on, trimmed.
 test('passes the decision reason on', () => {
@@ -86,4 +86,24 @@ test('gives undefined for a missing or bad file', async () => {
       assert.equal(await readCheckerVerdictReason('toolu_1', file), undefined);
     });
   }
+});
+
+// A deny after a card with a reason tells the model that reason, so it can
+// try a narrower way instead of guessing.
+test('adds the card reason to the deny message', () => {
+  assert.equal(
+    buildClaudeDenyMessage('User denied tool use', { decisionReason: 'Glimmer checker DENY: only the port is needed' }),
+    'User denied tool use. The approval card showed this reason: Glimmer checker DENY: only the port is needed',
+  );
+  assert.equal(
+    buildClaudeDenyMessage('User denied tool use.', { decisionReason: 'Path is outside allowed working directories' }),
+    'User denied tool use. The approval card showed this reason: Path is outside allowed working directories',
+  );
+});
+
+// With no reason on the card, the deny message is as before.
+test('keeps the plain deny message when there is no reason', () => {
+  assert.equal(buildClaudeDenyMessage('User denied tool use', undefined), 'User denied tool use');
+  assert.equal(buildClaudeDenyMessage(undefined, {}), 'User denied tool use');
+  assert.equal(buildClaudeDenyMessage('   ', undefined), 'User denied tool use');
 });

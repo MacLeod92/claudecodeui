@@ -436,6 +436,23 @@ export function buildClaudePermissionContext(
   return Object.keys(context).length > 0 ? context : undefined;
 }
 
+/**
+ * Builds the message the model gets when the user clicks Deny. When the card
+ * showed a reason (for example the safety checker's verdict), the model gets it
+ * too, so it can try a narrower way instead of guessing why it was denied.
+ * Used by this file's canUseTool callback, and exported for the server tests.
+ */
+export function buildClaudeDenyMessage(
+  decisionMessage: unknown,
+  requestContext?: { decisionReason?: string },
+): string {
+  const base = typeof decisionMessage === 'string' && decisionMessage.trim()
+    ? decisionMessage.trim().replace(/[.!。]+$/u, '')
+    : 'User denied tool use';
+  const reason = requestContext?.decisionReason;
+  return reason ? `${base}. The approval card showed this reason: ${reason}` : base;
+}
+
 export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   const {
     providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode,
@@ -1587,7 +1604,7 @@ async function queryClaudeSDK(
         return { behavior: 'allow', updatedInput: decision.updatedInput ?? input };
       }
 
-      return { behavior: 'deny', message: decision.message ?? 'User denied tool use' };
+      return { behavior: 'deny', message: buildClaudeDenyMessage(decision.message, requestContext) };
     };
 
     // The SDK's own `query`, unless the caller supplies one (tests script the
