@@ -24,6 +24,9 @@ type UseProjectSlashCommandsOptions = {
   // False while the consumer is not showing the list: the fetch is skipped
   // (and the previous list kept) until it becomes true again.
   enabled?: boolean;
+  // A change refetches the list. The composer bumps it when a turn ends,
+  // because a live Claude session reports its commands during the turn.
+  refreshKey?: number;
 };
 
 type UseProjectSlashCommandsResult = {
@@ -76,7 +79,7 @@ const mapSkillToSlashCommand = (skill: ProviderSkill): SlashCommand => ({
 export function useProjectSlashCommands(
   selectedProject: Project | null,
   provider: LLMProvider,
-  { enabled = true }: UseProjectSlashCommandsOptions = {},
+  { enabled = true, refreshKey = 0 }: UseProjectSlashCommandsOptions = {},
 ): UseProjectSlashCommandsResult {
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
@@ -161,7 +164,7 @@ export function useProjectSlashCommands(
     return () => {
       cancelled = true;
     };
-  }, [enabled, selectedProject, provider]);
+  }, [enabled, selectedProject, provider, refreshKey]);
 
   return { commands, isLoading, error };
 }

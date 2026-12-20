@@ -700,6 +700,7 @@ export function useChatComposerState({
     setInput,
     textareaRef,
     onExecuteCommand: executeCommand,
+    isLoading,
   });
 
   const {
