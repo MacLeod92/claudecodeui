@@ -24,6 +24,9 @@ type UseProjectSlashCommandsOptions = {
   // False while the consumer is not showing the list: the fetch is skipped
   // (and the previous list kept) until it becomes true again.
   enabled?: boolean;
+  // A change refetches the list. The composer bumps it when a turn ends,
+  // because a live Claude session reports its commands during the turn.
+  refreshKey?: number;
 };
 
 type UseProjectSlashCommandsResult = {
@@ -69,14 +72,14 @@ const mapSkillToSlashCommand = (skill: ProviderSkill): SlashCommand => ({
  * module (Commands tab) to load the slash commands — built-in, provider skills
  * and custom — available to a project. Both surfaces must offer the same list,
  * so the fetch and mapping live here; ordering and filtering stay with the
- * consumer. Returns the list in built-in → skills → custom order. A consumer
+ * consumer. Returns the list in built-in → skills → custom → session order. A consumer
  * that only shows the list sometimes passes `enabled: false` meanwhile so
  * project switches do not cost a second round-trip; re-enabling refetches.
  */
 export function useProjectSlashCommands(
   selectedProject: Project | null,
   provider: LLMProvider,
-  { enabled = true }: UseProjectSlashCommandsOptions = {},
+  { enabled = true, refreshKey = 0 }: UseProjectSlashCommandsOptions = {},
 ): UseProjectSlashCommandsResult {
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
@@ -121,7 +124,7 @@ export function useProjectSlashCommands(
           : null;
         const skillCommands = dedupeProviderSkills(skillsData?.data?.skills || [])
           .map(mapSkillToSlashCommand);
-        const allCommands: SlashCommand[] = [
+        const listedCommands: SlashCommand[] = [
           ...((data.builtIn || []) as SlashCommand[]).map((command) => ({
             ...command,
             type: 'built-in',
@@ -132,6 +135,16 @@ export function useProjectSlashCommands(
             type: 'custom',
           })),
         ];
+        // Commands a live Claude session reported (a mod's or plugin's, with
+        // no file). Only Claude sessions report them, and a name already
+        // listed above (most often a skill) keeps that entry.
+        const listedNames = new Set(listedCommands.map((command) => command.name));
+        const sessionCommands = provider === 'claude'
+          ? ((data.sdk || []) as SlashCommand[])
+            .filter((command) => !listedNames.has(command.name))
+            .map((command) => ({ ...command, type: 'sdk' }))
+          : [];
+        const allCommands: SlashCommand[] = [...listedCommands, ...sessionCommands];
 
         if (!cancelled) {
           setCommands(allCommands);
@@ -151,7 +164,7 @@ export function useProjectSlashCommands(
     return () => {
       cancelled = true;
     };
-  }, [enabled, selectedProject, provider]);
+  }, [enabled, selectedProject, provider, refreshKey]);
 
   return { commands, isLoading, error };
 }

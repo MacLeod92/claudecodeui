@@ -3,7 +3,7 @@ import { Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { SlashCommand } from '@/shared/types';
-import { isSkillCommand } from '@/shared/utils';
+import { isSessionCommand, isSkillCommand } from '@/shared/utils';
 
 type CommandGroupKey = 'builtIn' | 'custom' | 'skills';
 
@@ -23,7 +23,8 @@ const GROUP_ORDER: { key: CommandGroupKey; labelKey: string }[] = [
 
 const groupKeyFor = (command: SlashCommand): CommandGroupKey => {
   if (isSkillCommand(command)) return 'skills';
-  if (command.type === 'custom') return 'custom';
+  // A session command (from a mod or plugin) is user-defined, like a file command.
+  if (command.type === 'custom' || isSessionCommand(command)) return 'custom';
   return 'builtIn';
 };
 

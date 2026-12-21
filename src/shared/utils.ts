@@ -271,6 +271,24 @@ export const getPageTitle = (
 export const isSkillCommand = (command: SlashCommand): boolean =>
   command.type === 'skill' || command.metadata?.type === 'skill';
 
+/**
+ * Whether a slash command is one a live Claude session reported (a mod or
+ * plugin registered it at run time, so no file describes it). The server
+ * marks these `namespace: 'sdk'`, and the shared hook maps them to
+ * `type: 'sdk'`.
+ */
+export const isSessionCommand = (command: SlashCommand): boolean =>
+  command.type === 'sdk' || command.metadata?.type === 'sdk';
+
+/**
+ * Whether the composer sends a slash command to the provider as the text the
+ * user typed, instead of running it through `/api/commands/execute`. Skills
+ * and session commands run inside the provider's CLI, so CloudCLI must not
+ * intercept them. Used by the composer's submit path and its `/` menu.
+ */
+export const sendsCommandAsPrompt = (command: SlashCommand): boolean =>
+  isSkillCommand(command) || isSessionCommand(command);
+
 // ---------------------------
 
 //----------------- QUICK SETTINGS PANEL ------------

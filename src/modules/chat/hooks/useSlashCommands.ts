@@ -4,7 +4,7 @@ import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 import { safeLocalStorage } from '@/modules/chat/utils/chatStorage';
 import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands';
 import type { LLMProvider, Project, SlashCommand } from '@/shared/types';
-import { isSkillCommand } from '@/shared/utils';
+import { sendsCommandAsPrompt } from '@/shared/utils';
 
 const COMMAND_QUERY_DEBOUNCE_MS = 150;
 
@@ -16,6 +16,9 @@ type UseSlashCommandsOptions = {
   setInput: Dispatch<SetStateAction<string>>;
   textareaRef: RefObject<HTMLTextAreaElement>;
   onExecuteCommand: (command: SlashCommand, rawInput?: string) => void | Promise<void>;
+  // True while a turn runs. When it ends, the list is fetched again to pick
+  // up the commands the session reported (a mod's `/checker`, for example).
+  isLoading?: boolean;
 };
 
 const getCommandHistoryKey = (projectName: string) => `command_history_${projectName}`;
@@ -82,8 +85,21 @@ export function useSlashCommands({
   setInput,
   textareaRef,
   onExecuteCommand,
+  isLoading = false,
 }: UseSlashCommandsOptions) {
-  const { commands: projectCommands } = useProjectSlashCommands(selectedProject, provider);
+  // Counts finished turns. Each bump refetches the command list, because the
+  // server learns a session's run-time commands only while a turn runs.
+  const [finishedTurns, setFinishedTurns] = useState(0);
+  const wasLoadingRef = useRef(isLoading);
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading) {
+      setFinishedTurns((count) => count + 1);
+    }
+    wasLoadingRef.current = isLoading;
+  }, [isLoading]);
+  const { commands: projectCommands } = useProjectSlashCommands(selectedProject, provider, {
+    refreshKey: finishedTurns,
+  });
   const [filteredCommands, setFilteredCommands] = useState<SlashCommand[]>([]);
   const [showCommandMenu, setShowCommandMenu] = useState(false);
   const [commandQuery, setCommandQuery] = useState('');
@@ -211,7 +227,7 @@ export function useSlashCommands({
 
   const selectCommandFromKeyboard = useCallback(
     (command: SlashCommand) => {
-      if (isSkillCommand(command)) {
+      if (sendsCommandAsPrompt(command)) {
         insertCommandIntoInput(command);
         return;
       }
@@ -233,7 +249,7 @@ export function useSlashCommands({
       }
 
       trackCommandUsage(command);
-      if (isSkillCommand(command)) {
+      if (sendsCommandAsPrompt(command)) {
         insertCommandIntoInput(command);
         return;
       }

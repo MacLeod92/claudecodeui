@@ -35,6 +35,7 @@ async function executeCustomCommand(
     appRoot: '/app',
     // Custom commands never consult the model catalog.
     models: {} as never,
+    sessionCommands: { list: () => [] },
     runtime: {
       uptime: () => 0,
       memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),

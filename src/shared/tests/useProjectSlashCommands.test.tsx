@@ -77,6 +77,65 @@ test('assembles built-in, deduped skills and custom commands in that order', asy
   assert.deepEqual(listSkills.mock.calls[0], ['claude', { workspacePath: '/work/triage-repo' }]);
 });
 
+test('adds session commands for Claude after the others, skipping names already listed', async () => {
+  listCommands.mockResolvedValue(jsonResponse({
+    builtIn: [{ name: '/help', description: 'Show help' }],
+    custom: [],
+    sdk: [
+      { name: '/checker', description: 'Safety checker', namespace: 'sdk', metadata: { type: 'sdk' } },
+      { name: '/review', description: 'Review code', namespace: 'sdk', metadata: { type: 'sdk' } },
+    ],
+  }));
+  listSkills.mockResolvedValue(jsonResponse({
+    success: true,
+    data: { skills: [{ name: 'review', command: '/review', scope: 'user', description: 'Review code' }] },
+  }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'claude'));
+
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+  assert.deepEqual(
+    result.current.commands.map((command) => [command.name, command.type]),
+    [['/help', 'built-in'], ['/review', 'skill'], ['/checker', 'sdk']],
+  );
+});
+
+test('other providers do not get Claude session commands', async () => {
+  listCommands.mockResolvedValue(jsonResponse({
+    builtIn: [],
+    custom: [],
+    sdk: [{ name: '/checker', description: 'Safety checker', namespace: 'sdk' }],
+  }));
+  listSkills.mockResolvedValue(jsonResponse({ success: true, data: { skills: [] } }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result } = renderHook(() => useProjectSlashCommands(project, 'codex'));
+
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+  assert.deepEqual(result.current.commands, []);
+});
+
+test('a new refreshKey fetches the list again', async () => {
+  listCommands.mockResolvedValue(jsonResponse({ builtIn: [], custom: [] }));
+  listSkills.mockResolvedValue(jsonResponse({ success: true, data: { skills: [] } }));
+
+  const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
+  const { result, rerender } = renderHook(
+    ({ refreshKey }) => useProjectSlashCommands(project, 'claude', { refreshKey }),
+    { initialProps: { refreshKey: 0 } },
+  );
+  await waitFor(() => assert.equal(result.current.isLoading, false));
+  assert.equal(listCommands.mock.calls.length, 1);
+
+  listCommands.mockResolvedValue(jsonResponse({
+    builtIn: [], custom: [], sdk: [{ name: '/checker', description: 'Safety checker', namespace: 'sdk' }],
+  }));
+  rerender({ refreshKey: 1 });
+  await waitFor(() => assert.deepEqual(result.current.commands.map((command) => command.name), ['/checker']));
+  assert.equal(listCommands.mock.calls.length, 2);
+});
+
 test('no project yields an empty list without a request', async () => {
   const { useProjectSlashCommands } = await import('@/shared/hooks/useProjectSlashCommands');
   const { result } = renderHook(() => useProjectSlashCommands(null, 'claude'));

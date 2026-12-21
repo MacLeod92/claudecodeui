@@ -39,6 +39,7 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled
 } from '@/modules/notifications/index.js';
+import { claudeSlashCommandsService } from '@/modules/providers/services/claude-slash-commands.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import {
   getReportedClaudeContextWindow,
@@ -1137,6 +1138,32 @@ export function createBackgroundWorkTracker() {
 }
 
 /**
+ * Records the slash commands a live session offers, per project, so the
+ * commands list can show the ones that exist only at run time (a mod's
+ * `/checker`, for example). Each turn's `init` asks the session for its full
+ * list; a `commands_changed` push carries the full new list itself. Fire and
+ * forget: a failed request must never disturb the turn.
+ */
+function recordSessionSlashCommands(queryInstance: ClaudeQuery | null, message: AnyRecord, cwd: string | undefined) {
+  if (!cwd || message.type !== 'system') {
+    return;
+  }
+  if (message.subtype === 'commands_changed') {
+    claudeSlashCommandsService.record(cwd, message.commands);
+    return;
+  }
+  const supportedCommands = (queryInstance as { supportedCommands?: () => Promise<unknown> } | null)?.supportedCommands;
+  if (message.subtype !== 'init' || typeof supportedCommands !== 'function') {
+    return;
+  }
+  supportedCommands.call(queryInstance)
+    .then((commands) => claudeSlashCommandsService.record(cwd, commands))
+    .catch((error: unknown) => {
+      console.warn('[Claude SDK] Could not read the session slash commands:', (error as Error)?.message || error);
+    });
+}
+
+/**
  * Builds the SDK user messages for one turn.
  *
  * Always returns SDKUserMessage records rather than a bare string: a string
@@ -1823,6 +1850,10 @@ async function queryClaudeSDK(
         clearTimeout(steerFollowUpTimer);
         steerFollowUpTimer = null;
       }
+
+      // Keep the project's list of session slash commands (mod and plugin
+      // commands have no file) current for the composer's `/` menu.
+      recordSessionSlashCommands(queryInstance, message, options.cwd);
 
       // The CLI's echo of a message it read from stdin (see `extraArgs`).
       if (message.type === 'user' && message.isReplay === true) {
