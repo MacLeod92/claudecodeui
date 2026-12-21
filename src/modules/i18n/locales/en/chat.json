@@ -515,5 +515,28 @@
     "bedrockRefresh": "Refresh",
     "bedrockRefreshFailed": "Unable to refresh the model list.",
     "bedrockModelsHint": "Listed from Amazon Bedrock and read-only"
+  },
+  "planUsage": {
+    "pillTitle": "Plan usage: {{percent}}% of this 5-hour session, resets at {{time}}",
+    "pillTitleNoReset": "Plan usage: {{percent}}% of this 5-hour session",
+    "title": "Plan usage",
+    "updatedAt": "Updated {{time}}",
+    "close": "Close",
+    "fiveHour": "Current session (5 hours)",
+    "sevenDay": "This week",
+    "sevenDayOpus": "This week (Opus)",
+    "sevenDaySonnet": "This week (Sonnet)",
+    "resetsAt": "Resets {{time}}",
+    "resetSinceReading": "Reset since the last reading",
+    "rationTitle": "Daily ration",
+    "dayEndsAt": "New day {{time}}",
+    "todayAllowance": "Today's share",
+    "usedToday": "Used today",
+    "leftToday": "Left today",
+    "overToday": "Over today's share",
+    "rationFromNow": "From now: {{perDay}} per day for {{days}} days.",
+    "rationNote": "Shares are percentages of the weekly limit, split equally over the days left. Each day starts at the weekly reset time. Use outside CloudCLI counts on the day of the next CloudCLI turn.",
+    "overage": "Extra usage: {{status}}",
+    "overageInUse": "in use"
   }
 }
