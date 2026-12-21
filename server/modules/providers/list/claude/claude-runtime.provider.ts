@@ -396,6 +396,82 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   };
 }
 
+// ds9 only: the Glimmer checker mod saves each verdict here, keyed by the
+// tool call's id. Claude Code drops a hook's ask reason when its own verdict is
+// already "ask", so the card reads the checker's reason from this file instead.
+const CHECKER_VERDICTS_PATH =
+  process.env.CLOUDCLI_CHECKER_VERDICTS_PATH
+  || path.join(os.homedir(), '.claude', 'glimmer-checker', 'verdicts.json');
+
+/**
+ * Returns the checker's saved reason for one tool call, or undefined.
+ * A missing, unreadable or malformed file gives undefined and never throws,
+ * so the permission card always appears.
+ * Used by this file's canUseTool callback, and exported for the server tests.
+ */
+export async function readCheckerVerdictReason(
+  toolUseId: unknown,
+  filePath: string = CHECKER_VERDICTS_PATH,
+): Promise<string | undefined> {
+  if (typeof toolUseId !== 'string' || !toolUseId) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return undefined;
+    }
+    const entry = (parsed as Record<string, unknown>)[toolUseId];
+    const reason = entry && typeof entry === 'object' ? (entry as { reason?: unknown }).reason : undefined;
+    return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Picks the parts of the SDK's permission-callback options that the chat's
+ * permission card shows. Returns undefined when there is nothing to show.
+ *
+ * `checkerReason` is the Glimmer checker's saved reason for this call. It
+ * replaces a generic reason from Claude Code (a rule, a mode or a blocked
+ * path), but a hook's own reason (`decisionReasonType: "hook"`) stays.
+ * Used by this file's canUseTool callback, and exported for the server tests.
+ */
+export function buildClaudePermissionContext(
+  options?: { decisionReason?: unknown; decisionReasonType?: unknown; suppressAlwaysAllowRule?: unknown },
+  checkerReason?: string,
+): { decisionReason?: string; suppressAlwaysAllowRule?: true } | undefined {
+  const context: { decisionReason?: string; suppressAlwaysAllowRule?: true } = {};
+  const sdkReason = typeof options?.decisionReason === 'string' ? options.decisionReason.trim() : '';
+  const isHookReason = options?.decisionReasonType === 'hook' && sdkReason !== '';
+  const reason = isHookReason ? sdkReason : checkerReason?.trim() || sdkReason;
+  if (reason) {
+    context.decisionReason = reason;
+  }
+  if (options?.suppressAlwaysAllowRule === true) {
+    context.suppressAlwaysAllowRule = true;
+  }
+  return Object.keys(context).length > 0 ? context : undefined;
+}
+
+/**
+ * Builds the message the model gets when the user clicks Deny. When the card
+ * showed a reason (for example the safety checker's verdict), the model gets it
+ * too, so it can try a narrower way instead of guessing why it was denied.
+ * Used by this file's canUseTool callback, and exported for the server tests.
+ */
+export function buildClaudeDenyMessage(
+  decisionMessage: unknown,
+  requestContext?: { decisionReason?: string },
+): string {
+  const base = typeof decisionMessage === 'string' && decisionMessage.trim()
+    ? decisionMessage.trim().replace(/[.!。]+$/u, '')
+    : 'User denied tool use';
+  const reason = requestContext?.decisionReason;
+  return reason ? `${base}. The approval card showed this reason: ${reason}` : base;
+}
+
 export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   const {
     providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode,
@@ -1505,7 +1581,17 @@ async function queryClaudeSDK(
     // auto-approves them and the model acts on a generated answer. Move these
     // tools to a PreToolUse hook (runs before the mode check) if we need them
     // to work in those modes.
-    sdkOptions.canUseTool = async (toolName: string, input: unknown, context?: { signal?: AbortSignal }) => {
+    sdkOptions.canUseTool = async (
+      toolName: string,
+      input: unknown,
+      context?: {
+        signal?: AbortSignal;
+        decisionReason?: string;
+        decisionReasonType?: string;
+        suppressAlwaysAllowRule?: boolean;
+        toolUseID?: string;
+      },
+    ) => {
       const requiresInteraction = TOOLS_REQUIRING_INTERACTION.has(toolName);
 
       if (!requiresInteraction) {
@@ -1529,7 +1615,12 @@ async function queryClaudeSDK(
       }
 
       const requestId = createRequestId();
-      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      // Why Claude Code asked (a rule, a mode, or a hook's own reason such as a
+      // safety checker's verdict), and whether a saved "always allow" rule
+      // would grant more than this one call. The card shows both.
+      const checkerReason = await readCheckerVerdictReason(context?.toolUseID);
+      const requestContext = buildClaudePermissionContext(context, checkerReason);
+      ws.send(createNormalizedMessage({ kind: 'permission_request', requestId, toolName, input, context: requestContext, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
       emitNotification(notificationEvent({
         provider: 'claude',
         sessionId: sessionId || capturedSessionId || null,
@@ -1550,6 +1641,7 @@ async function queryClaudeSDK(
           _sessionId: sessionId || capturedSessionId || null,
           _toolName: toolName,
           _input: input,
+          _context: requestContext,
           _receivedAt: new Date(),
         },
         onCancel: (reason: string) => {
@@ -1583,7 +1675,7 @@ async function queryClaudeSDK(
         return { behavior: 'allow', updatedInput: decision.updatedInput ?? input };
       }
 
-      return { behavior: 'deny', message: decision.message ?? 'User denied tool use' };
+      return { behavior: 'deny', message: buildClaudeDenyMessage(decision.message, requestContext) };
     };
 
     // The SDK's own `query`, unless the caller supplies one (tests script the
